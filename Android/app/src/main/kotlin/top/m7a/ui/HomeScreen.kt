@@ -166,6 +166,12 @@ internal fun shouldShowBatteryOptimizationPreflight(ignoringBatteryOptimizations
 internal val TaskState.showConfigFallbackBeforeStart: Boolean
     get() = configFallback && !busy
 
+/** 已授权待机且处于手机游戏模式时，在首页「用哪个游戏」行提醒可切换网页版，避免老用户看不到新模式。 */
+internal fun shouldShowWebModeRowHint(state: TaskState): Boolean =
+    state.config.runMode == RunMode.ADB &&
+        !state.busy &&
+        state.permission == PermissionState.READY
+
 @Composable
 private fun headline(state: TaskState, web: WebSetup?, chooser: Boolean): Headline {
     val task = tr(state.runTaskTitle)
@@ -187,7 +193,11 @@ private fun headline(state: TaskState, web: WebSetup?, chooser: Boolean): Headli
             when (state.cloudStage) {
                 CloudStage.QUEUE -> cloudDetail(state)
                 CloudStage.GAME -> tr(R.string.home_web_entering_detail)
-                else -> tr(R.string.home_web_lobby_detail, state.config.cloudQueueMinutes)
+                else -> {
+                    val detailRes = webLobbyDetailRes(state.config.cloudQueueMinutes)
+                    if (detailRes == R.string.home_web_lobby_detail_unlimited) tr(detailRes)
+                    else tr(detailRes, state.config.cloudQueueMinutes)
+                }
             },
             R.drawable.chibi_typing,
         )
@@ -514,11 +524,16 @@ internal fun HomeScreen(
                 if (web != null) {
                     WebAccountRow(state, device.webLoginRemembered, actions, navigator)
                 } else {
+                    val webHint = shouldShowWebModeRowHint(state)
                     SettingRow(
                         tr(R.string.game_choice),
                         icon = state.config.gameChoice.icon,
                         iconTone = Tone.ACTIVE,
-                        summary = gameChoiceWithPrivilege(state),
+                        value = if (webHint) gameChoiceWithPrivilege(state) else null,
+                        summary = if (webHint) tr(R.string.home_game_choice_web_hint) else gameChoiceWithPrivilege(state),
+                        titleBadge = if (webHint) {
+                            { ModeTag(tr(R.string.home_game_choice_web_tag), highlight = true) }
+                        } else null,
                         onClick = { navigator.open(SubPage.RUN_MODE) },
                     )
                     RowDivider()
@@ -881,13 +896,33 @@ private fun ResultCard(task: String, steps: List<StepResult>, navigator: Navigat
     }
 }
 
+internal fun webLobbyDetailRes(minutes: Int): Int =
+    if (minutes == TaskConfig.UNLIMITED_QUEUE_MINUTES) R.string.home_web_lobby_detail_unlimited
+    else R.string.home_web_lobby_detail
+
+internal fun cloudQueueLimitRes(minutes: Int): Int =
+    if (minutes == TaskConfig.UNLIMITED_QUEUE_MINUTES) R.string.home_cloud_queue_unlimited
+    else R.string.home_cloud_queue_limit
+
+internal fun cloudLaunchingDetailRes(minutes: Int): Int =
+    if (minutes == TaskConfig.UNLIMITED_QUEUE_MINUTES) R.string.home_cloud_launching_detail_unlimited
+    else R.string.home_cloud_launching_detail
+
 /** 云·星穹铁道启动时的说明：排队时显示 Python 读到的进度原文和最长等待时间。 */
 @Composable
 private fun cloudDetail(state: TaskState): String = when (state.cloudStage) {
-    CloudStage.QUEUE -> (state.cloudProgress ?: tr(R.string.home_cloud_queue_waiting)) + "\n" +
-        tr(R.string.home_cloud_queue_limit, state.config.cloudQueueMinutes)
+    CloudStage.QUEUE -> {
+        val limitRes = cloudQueueLimitRes(state.config.cloudQueueMinutes)
+        val limitText = if (limitRes == R.string.home_cloud_queue_unlimited) tr(limitRes)
+        else tr(limitRes, state.config.cloudQueueMinutes)
+        (state.cloudProgress ?: tr(R.string.home_cloud_queue_waiting)) + "\n" + limitText
+    }
     CloudStage.GAME -> tr(R.string.home_cloud_entering)
-    else -> tr(R.string.home_cloud_launching_detail, state.config.cloudQueueMinutes)
+    else -> {
+        val detailRes = cloudLaunchingDetailRes(state.config.cloudQueueMinutes)
+        if (detailRes == R.string.home_cloud_launching_detail_unlimited) tr(detailRes)
+        else tr(detailRes, state.config.cloudQueueMinutes)
+    }
 }
 
 /** 手机装了另一个客户端时的快捷切换方案。跨服切换兑换码任务会清空旧列表，改去任务页填码而非空启动。 */
